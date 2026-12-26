@@ -1,1 +1,7 @@
-testcases/
+/target
+/.shoelace
+/target
+/.shoelace
+testcases/college_content
+*.pdb
+*.pdb

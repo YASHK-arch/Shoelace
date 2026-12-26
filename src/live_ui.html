@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Shoelace — Live Ordered PDF & Agent Search Engine</title>
+  <style>
+    :root {
+      --bg: #0e1014;
+      --panel: #151921;
+      --panel2: #1c222d;
+      --border: #262e3d;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --orange: #f97316;
+      --orange-soft: rgba(249, 115, 22, 0.14);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      background: #0b0d11;
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 12px var(--orange); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: var(--panel2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.green { background: var(--green-soft); color: #34d399; border-color: rgba(16,185,129,0.35); }
+    .pill.orange { background: var(--orange-soft); color: #fb923c; border-color: rgba(249,115,22,0.4); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, .btn {
+      background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+    }
+    button:hover, .btn:hover { border-color: var(--orange); }
+    button.primary { background: var(--orange); color: #0e1014; border-color: var(--orange); }
+    button.primary:hover { filter: brightness(1.08); }
+    button.green { background: var(--green); color: #0e1014; border-color: var(--green); }
+
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 340px 1fr 370px;
+      min-height: 0;
+    }
+    section.col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+    section.col:last-child { border-right: none; }
+    .col-head {
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+    }
+    .scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card h3 { margin: 0; font-size: 13px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
+    label { font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 3px; }
+    input, textarea, select {
+      width: 100%; background: #0c0f14; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 7px 9px; font-size: 12.5px; font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 58px; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+
+    .agenda-item {
+      padding: 8px 10px; border-radius: 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .agenda-item.filled { border-color: rgba(16, 185, 129, 0.45); }
+    .agenda-item.reordered { border-color: rgba(249, 115, 22, 0.7); box-shadow: 0 0 0 1px rgba(249,115,22,0.25); }
+    .agenda-top { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
+    .clip-chip {
+      font-size: 11.5px; color: var(--muted); padding: 5px 7px; border-radius: 6px;
+      background: #10141c; border-left: 2px solid var(--orange);
+    }
+
+    .tabs { display: flex; gap: 6px; }
+    .tab { padding: 4px 9px; font-size: 11.5px; border-radius: 6px; cursor: pointer; background: transparent; border: 1px solid var(--border); color: var(--muted); }
+    .tab.active { background: var(--orange-soft); color: #fb923c; border-color: var(--orange); }
+
+    .preview-stage {
+      flex: 1; overflow-y: auto; padding: 18px;
+      background: #0a0c10;
+      display: flex; flex-direction: column; align-items: center; gap: 16px;
+    }
+    .page-frame {
+      width: 100%; max-width: 780px;
+      background: white; border-radius: 6px;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+      overflow: hidden;
+    }
+    .page-frame img { display: block; width: 100%; height: auto; }
+    pre.codebox {
+      width: 100%; max-width: 820px; margin: 0;
+      background: #11151d; color: #cbd5e1; border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .metric {
+      background: #0f131b; border: 1px solid var(--border); border-radius: 8px; padding: 9px;
+    }
+    .metric .val { font-size: 19px; font-weight: 700; color: var(--text); }
+    .metric .lbl { font-size: 11px; color: var(--muted); }
+    .hit {
+      background: #10141c; border: 1px solid var(--border); border-radius: 8px; padding: 9px;
+      display: flex; flex-direction: column; gap: 5px; font-size: 12px;
+    }
+    .warn { color: #fb923c; font-size: 11px; }
+    .ok { color: #34d399; font-size: 11px; }
+    .muted { color: var(--muted); font-size: 11.5px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>Shoelace</span>
+      <span class="pill orange" id="hdr-trigger">#startup-shoelace</span>
+      <span class="pill green" id="hdr-savings">0% tokens saved</span>
+      <span class="pill" id="hdr-compile">Typst idle</span>
+    </div>
+    <div class="actions">
+      <button class="primary" onclick="runMlfDemo()">▶ Run MLF Out-of-Order Demo</button>
+      <button onclick="launchOverlay()">🪟 Launch Desktop Overlay</button>
+      <a class="btn green" href="/api/output/study_guide.pdf" target="_blank">⬇ Download PDF</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- LEFT COLUMN: Session Agenda + Clipper -->
+    <section class="col">
+      <div class="col-head">
+        <span>Agenda & Human-in-the-Loop Clips</span>
+        <span id="clip-count" class="pill">0 clips</span>
+      </div>
+      <div class="scroll">
+        <div class="card">
+          <h3>#startup-shoelace Agenda</h3>
+          <div>
+            <label>Document Title</label>
+            <input id="sess-title" value="MLF Topic 1 — Linear Algebra Study Guide" />
+          </div>
+          <div>
+            <label>Agenda Order (one per line)</label>
+            <textarea id="sess-agenda">Matrix Properties
+Eigenvalues
+Hermitian Matrix
+Positive Nullspace
+SVD
+Least Squares
+PCA</textarea>
+          </div>
+          <button class="primary" onclick="startSession()">Reset / Start Agenda Session</button>
+        </div>
+
+        <div class="card">
+          <h3>Agenda Slots (Auto-Ordered)</h3>
+          <div id="agenda-list" style="display:flex;flex-direction:column;gap:7px;"></div>
+        </div>
+
+        <div class="card" id="inbox-card" style="display:none;">
+          <h3>Unsorted Review Inbox</h3>
+          <div id="inbox-list" style="display:flex;flex-direction:column;gap:7px;"></div>
+        </div>
+
+        <div class="card">
+          <h3>Manual / Web Clip (Box · Lasso · Text)</h3>
+          <div class="row">
+            <div>
+              <label>Mode</label>
+              <select id="clip-mode">
+                <option value="lasso">Lasso</option>
+                <option value="box">Box</option>
+                <option value="text">Text</option>
+              </select>
+            </div>
+            <div>
+              <label>Target Slot (optional)</label>
+              <input id="clip-slot" placeholder="Auto-detect" />
+            </div>
+          </div>
+          <div>
+            <label>Selected / Rough Cropped Snippet</label>
+            <textarea id="clip-text" placeholder="e.g. Hermitian matrix A = A^H eigenval... (cut off)"></textarea>
+          </div>
+          <div>
+            <label>Optional LaTeX Equation</label>
+            <input id="clip-latex" placeholder="e.g. A = A^H, \lambda_i \in \mathbb{R}" />
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="clip-cropped" checked style="width:auto;" />
+            Simulate sloppy crop (auto-repair via find → inspect → open)
+          </label>
+          <button class="primary" onclick="submitManualClip()">+ Add Clip to Live PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CENTER COLUMN: Live Typst PDF -->
+    <section class="col">
+      <div class="col-head">
+        <span>Live Compiled Typst PDF</span>
+        <div class="tabs">
+          <button class="tab active" id="tab-svg" onclick="setView('svg')">Rendered Pages</button>
+          <button class="tab" id="tab-pdf" onclick="setView('pdf')">PDF Embed</button>
+          <button class="tab" id="tab-typ" onclick="setView('typ')">Typst Source</button>
+        </div>
+      </div>
+      <div class="preview-stage" id="preview-stage">
+        <div class="muted">Loading live Typst preview…</div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: Hack the Flame 2.0 Engine Playground -->
+    <section class="col">
+      <div class="col-head">
+        <span>Benchmark Engine (find · inspect · open)</span>
+        <span id="corpus-badge" class="pill">loading…</span>
+      </div>
+      <div class="scroll">
+        <div class="metric-grid">
+          <div class="metric">
+            <div class="val" id="m-saved">0%</div>
+            <div class="lbl">Token Savings (Blocker #1)</div>
+          </div>
+          <div class="metric">
+            <div class="val" id="m-tokens">0 / 0</div>
+            <div class="lbl">Returned / Full Tokens</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Live Search: POST /find</h3>
+          <input id="q-input" value="Hermitian matrix eigenvalues" />
+          <div class="row">
+            <select id="q-role">
+              <option value="student">role: student</option>
+              <option value="developer">role: developer</option>
+              <option value="sales">role: sales</option>
+              <option value="security">role: security</option>
+              <option value="engineering">role: engineering</option>
+            </select>
+            <select id="q-fresh">
+              <option value="recent">freshness: recent</option>
+              <option value="30d">freshness: 30d</option>
+              <option value="any">freshness: any</option>
+            </select>
+          </div>
+          <div class="row">
+            <button class="primary" onclick="runFind()">Run find()</button>
+            <button onclick="presetQuery('uploads allowed per minute','engineering','30d')">Blocker #1</button>
+            <button onclick="presetQuery('kettle compare','buyer','recent')">Blocker #3</button>
+          </div>
+        </div>
+
+        <div id="find-results" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+        <div class="card" id="inspect-card" style="display:none;">
+          <h3>POST /inspect — Outline & Warnings</h3>
+          <div id="inspect-out"></div>
+        </div>
+
+        <div class="card" id="open-card" style="display:none;">
+          <h3>POST /open — Exact Slice & Proof Hash</h3>
+          <div id="open-out"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+<script>
+let currentSession = null;
+let viewMode = 'svg';
+
+function setView(mode) {
+  viewMode = mode;
+  ['svg','pdf','typ'].forEach(m => document.getElementById('tab-' + m).classList.toggle('active', m === mode));
+  renderPreview();
+}
+
+function renderSession(sess) {
+  currentSession = sess;
+  document.getElementById('sess-title').value = sess.title || '';
+
+  const totalClips = sess.agenda.reduce((a, s) => a + s.clips.length, 0) + sess.unsorted_inbox.length;
+  document.getElementById('clip-count').textContent = `${totalClips} clip${totalClips === 1 ? '' : 's'}`;
+
+  const pct = sess.total_full_page_tokens > 0
+    ? (((sess.total_full_page_tokens - sess.total_tokens_returned) / sess.total_full_page_tokens) * 100).toFixed(1)
+    : '0.0';
+  document.getElementById('hdr-savings').textContent = `${pct}% tokens saved`;
+  document.getElementById('m-saved').textContent = `${pct}%`;
+  document.getElementById('m-tokens').textContent = `${sess.total_tokens_returned} / ${sess.total_full_page_tokens}`;
+  document.getElementById('hdr-compile').textContent = sess.pdf_ready
+    ? `Typst OK (${sess.last_compile_ms}ms · ${sess.rendered_pages.length}p)`
+    : (sess.last_compile_error ? 'Typst Error' : 'Typst idle');
+
+  const agendaEl = document.getElementById('agenda-list');
+  agendaEl.innerHTML = '';
+  sess.agenda.forEach(slot => {
+    const hasReordered = slot.clips.some(c => c.auto_reordered);
+    const div = document.createElement('div');
+    div.className = 'agenda-item' + (slot.clips.length ? ' filled' : '') + (hasReordered ? ' reordered' : '');
+    let clipsHtml = slot.clips.map(c => `
+      <div class="clip-chip">
+        <b>${esc(c.heading)}</b>
+        ${c.auto_reordered ? '<span class="pill orange" style="padding:1px 6px;font-size:10px;margin-left:4px;">↑ Auto-reordered</span>' : ''}
+        <div class="muted" style="margin-top:3px;">${esc(c.repair.reason)}</div>
+        <div class="ok" style="margin-top:2px;">${esc(c.proof_hash)} · ${c.tokens_returned}t / ${c.full_page_tokens}t</div>
+      </div>
+    `).join('');
+    div.innerHTML = `
+      <div class="agenda-top">
+        <span>${slot.clips.length ? '✅' : '○'} ${slot.index + 1}. ${esc(slot.title)}</span>
+        <span class="muted">${slot.clips.length}</span>
+      </div>
+      ${clipsHtml}
+    `;
+    agendaEl.appendChild(div);
+  });
+
+  const inboxCard = document.getElementById('inbox-card');
+  const inboxEl = document.getElementById('inbox-list');
+  if (sess.unsorted_inbox.length > 0) {
+    inboxCard.style.display = 'flex';
+    inboxEl.innerHTML = sess.unsorted_inbox.map(c => `
+      <div class="clip-chip">
+        <b>${esc(c.heading)}</b>
+        <div style="margin-top:6px;display:flex;gap:6px;">
+          <select id="mv-${c.id}">
+            ${sess.agenda.map(s => `<option value="${s.index}">${s.index + 1}. ${esc(s.title)}</option>`).join('')}
+          </select>
+          <button onclick="moveClip('${c.id}')">Assign</button>
+        </div>
+      </div>
+    `).join('');
+  } else {
+    inboxCard.style.display = 'none';
+  }
+
+  renderPreview();
+}
+
+function renderPreview() {
+  const stage = document.getElementById('preview-stage');
+  if (!currentSession) return;
+  const bust = Date.now();
+  if (viewMode === 'typ') {
+    stage.innerHTML = `<pre class="codebox">${esc(currentSession.typst_source || '')}</pre>`;
+    return;
+  }
+  if (viewMode === 'pdf') {
+    if (!currentSession.pdf_ready) {
+      stage.innerHTML = `<div class="warn">${esc(currentSession.last_compile_error || 'PDF not compiled yet.')}</div>`;
+      return;
+    }
+    stage.innerHTML = `<iframe src="/api/output/study_guide.pdf?t=${bust}" style="width:100%;height:100%;border:none;border-radius:8px;background:white;"></iframe>`;
+    return;
+  }
+  // SVG mode
+  if (currentSession.rendered_pages && currentSession.rendered_pages.length > 0) {
+    stage.innerHTML = currentSession.rendered_pages.map(p =>
+      `<div class="page-frame"><img src="/api/output/${p}?t=${bust}" alt="${p}" /></div>`
+    ).join('');
+  } else if (currentSession.last_compile_error) {
+    stage.innerHTML = `<div class="card"><div class="warn">${esc(currentSession.last_compile_error)}</div><pre class="codebox">${esc(currentSession.typst_source)}</pre></div>`;
+  } else {
+    stage.innerHTML = `<pre class="codebox">${esc(currentSession.typst_source)}</pre>`;
+  }
+}
+
+async function startSession() {
+  const title = document.getElementById('sess-title').value.trim() || 'Shoelace Study Guide';
+  const agenda = document.getElementById('sess-agenda').value.split('\n').map(s => s.trim()).filter(Boolean);
+  const res = await fetch('/api/session/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, agenda })
+  });
+  renderSession(await res.json());
+}
+
+async function submitManualClip() {
+  const payload = {
+    mode: document.getElementById('clip-mode').value,
+    window_title: 'MLF Lecture Notes PDF',
+    raw_text: document.getElementById('clip-text').value,
+    latex_math: document.getElementById('clip-latex').value || null,
+    agenda_slot: document.getElementById('clip-slot').value || null,
+    cropped_hint: document.getElementById('clip-cropped').checked,
+  };
+  const res = await fetch('/api/clips', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  renderSession(data.session);
+}
+
+async function moveClip(clipId) {
+  const slotIdx = parseInt(document.getElementById('mv-' + clipId).value, 10);
+  const res = await fetch('/api/clips/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clip_id: clipId, target_slot_index: slotIdx })
+  });
+  renderSession(await res.json());
+}
+
+async function runMlfDemo() {
+  await startSession();
+  const steps = [
+    {
+      mode: 'box',
+      window_title: '1.pdf — MLF Topic 1: Linear Algebra',
+      source_url: 'https://mlf-notes.local/topic-1-linear-algebra',
+      raw_text: 'Matrix properties transpose inverse...',
+      latex_math: '(AB)^T = B^T A^T, \\quad \\text{tr}(AB) = \\text{tr}(BA)',
+      cropped_hint: true
+    },
+    {
+      mode: 'lasso',
+      window_title: '1.pdf — MLF Topic 1: Linear Algebra',
+      source_url: 'https://mlf-notes.local/topic-1-linear-algebra',
+      raw_text: 'Principal Component Analysis PCA covariance...',
+      latex_math: 'C = \\frac{1}{n} X^T X, \\quad \\arg\\max_{\\|w\\|=1} w^T C w',
+      cropped_hint: true
+    },
+    {
+      mode: 'lasso',
+      window_title: '1.pdf — MLF Topic 1: Linear Algebra',
+      source_url: 'https://mlf-notes.local/topic-1-linear-algebra',
+      raw_text: 'Hermitian matrix A = A^H eigenval...',
+      latex_math: 'A = A^H, \\quad \\lambda_i \\in \\mathbb{R}',
+      cropped_hint: true
+    }
+  ];
+  for (const step of steps) {
+    const res = await fetch('/api/clips', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(step)
+    });
+    const data = await res.json();
+    renderSession(data.session);
+    await new Promise(r => setTimeout(r, 450));
+  }
+}
+
+async function launchOverlay() {
+  await fetch('/api/overlay/launch', { method: 'POST' });
+}
+
+function presetQuery(q, role, fresh) {
+  document.getElementById('q-input').value = q;
+  document.getElementById('q-role').value = role;
+  document.getElementById('q-fresh').value = fresh;
+  runFind();
+}
+
+async function runFind() {
+  const query = document.getElementById('q-input').value;
+  const role = document.getElementById('q-role').value;
+  const freshness = document.getElementById('q-fresh').value;
+  const res = await fetch('/find', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, role, freshness, limit: 5 })
+  });
+  const data = await res.json();
+  const box = document.getElementById('find-results');
+  box.innerHTML = data.results.map(h => `
+    <div class="hit">
+      <div style="display:flex;justify-content:space-between;gap:6px;">
+        <b>${esc(h.title)}</b>
+        <span class="pill green">trust ${h.trust_score}</span>
+      </div>
+      <div class="muted">${esc(h.why)}</div>
+      ${h.warnings.map(w => `<div class="warn">⚠ ${esc(w.code)}: ${esc(w.message)}</div>`).join('')}
+      <div>
+        <button onclick="runInspect('${escAttr(h.url)}')">inspect()</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function runInspect(url) {
+  const query = document.getElementById('q-input').value;
+  const res = await fetch('/inspect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, query })
+  });
+  const data = await res.json();
+  document.getElementById('inspect-card').style.display = 'flex';
+  document.getElementById('inspect-out').innerHTML = `
+    <div class="muted">Full page: <b>${data.full_page_tokens} tokens</b> · Hash: <code>${esc(data.content_hash)}</code></div>
+    ${data.warnings.map(w => `<div class="warn">⚠ ${esc(w.code)} (${esc(w.location || '')}): ${esc(w.message)}</div>`).join('')}
+    <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+      ${data.outline.slice(0, 8).map(s => `
+        <div class="hit">
+          <div style="display:flex;justify-content:space-between;">
+            <b>${esc(s.slice_id)} · ${esc(s.heading)}</b>
+            <span class="muted">${s.tokens}t</span>
+          </div>
+          <div class="muted">${esc(s.preview)}</div>
+          <div><button onclick="runOpen('${escAttr(url)}','${escAttr(s.slice_id)}')">open(${esc(s.slice_id)})</button></div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+async function runOpen(url, sliceId) {
+  const res = await fetch('/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, slice_id: sliceId })
+  });
+  const data = await res.json();
+  document.getElementById('open-card').style.display = 'flex';
+  document.getElementById('open-out').innerHTML = `
+    <div class="ok">Saved ${data.token_savings_pct}% tokens (${data.tokens_returned} / ${data.full_page_tokens}) · ${esc(data.proof_hash)}</div>
+    <pre class="codebox" style="margin-top:6px;">${esc(data.content)}</pre>
+  `;
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function escAttr(s) {
+  return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+async function boot() {
+  const h = await (await fetch('/health')).json();
+  document.getElementById('corpus-badge').textContent = `${h.corpus_pages} docs (${h.local_pdfs} PDFs)`;
+  const sess = await (await fetch('/api/session')).json();
+  renderSession(sess);
+  runFind();
+
+  const ev = new EventSource('/api/events');
+  ev.onmessage = (e) => {
+    try { renderSession(JSON.parse(e.data)); } catch {}
+  };
+}
+boot();
+</script>
+</body>
+</html>
