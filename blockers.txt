@@ -1,0 +1,42 @@
+Known blockers, biggest unlocks first
+The first five are the biggest unlocks: solve one and an agent can do something it can't do today. Start from one, combine a few, or skip the list and bring your own. Everyone gets the same theme. The people, companies and numbers in the examples are made up; the research figures link to their sources.
+
+The biggest unlocks
+1
+The whole page comes back
+One fact costs the agent a 40,000-token page.
+
+In brief
+2
+The link doesn't back the claim
+Agents cite pages that never say what the agent claims they say.
+
+3
+Pages can give orders
+Hidden text on a page can tell the agent what to do, and it may obey.
+
+4
+Locked pages look empty
+Behind a login, the agent gets a blank shell that says it loaded fine.
+
+5
+Old pages win
+Search ranks an outdated page above the current one, and the agent can't tell.
+
+Also worth solving
+6
+Spam looks like an answer
+Affiliate lists and generated articles outrank the people who actually know.
+
+7
+Charts and tables get lost
+Turning a page into plain text destroys charts, price tables and PDF columns.
+
+In brief
+8
+Every lookup takes the slow road
+Easy questions wait for a full browser, and nobody notices when a page changes.
+
+9
+Everyone gets the same results
+The same words mean different things to a sales, security or engineering agent.
