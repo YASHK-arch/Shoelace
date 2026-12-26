@@ -2,7 +2,6 @@
 
 **Desktop Visual Clipper → Agent Search Repair (`find / inspect / open`) → Agenda-Ordered Live Typst PDF**
 
-Built in **Rust** for **Hack the Flame 2.0 — *Build a search engine for agents***.
 
 > **Demo video:** [`shoelace_demo.mp4`](./shoelace_demo.mp4)
 
@@ -11,9 +10,10 @@ Built in **Rust** for **Hack the Flame 2.0 — *Build a search engine for agents
 ## Why Shoelace Exists
 
 When studying from massive PDFs (e.g., 9 Machine Learning Foundations PDFs totaling 300+ pages) or assembling technical reports:
-- Feeding a whole 48-page PDF to an LLM burns tens of thousands of tokens (**Blocker #1**) and causes over-summarization or dropped equations.
-- Turning PDFs/pages into plain text flattens pricing tables, matrices, and charts (**Blocker #7**).
-- LLMs often cite or "fill in" claims the source never actually says (**Blocker #2**).
+
+- Feeding a whole 48-page PDF to an LLM burns tens of thousands of tokens (**Blocker #1#1**) and causes over-summarization or dropped equations.
+- Turning PDFs/pages into plain text flattens pricing tables, matrices, and charts (**Blocker #7#7**).
+- LLMs often cite or "fill in" claims the source never actually says (**Blocker #2#2**).
 - Manual copy-paste/screenshots break math formatting and quickly turn into an unorganized clipboard dump.
 
 **Shoelace** puts the human in charge of *selection* and puts a fast Rust agent engine in charge of *search-backed crop repair, verification, agenda-locked ordering, and live PDF typesetting*:
@@ -30,16 +30,17 @@ When studying from massive PDFs (e.g., 9 Machine Learning Foundations PDFs total
 
 From [`brief.md`](./brief.md) and [`blockers.txt`](./blockers.txt):
 
-| # | Blocker | How Shoelace Solves It |
-|---|---|---|
-| **1** | **The whole page comes back** | `inspect()` returns only the outline (`sec-*`, `tbl-*`, `fig-*`, `page-*`); `open()` returns one slice (**70–95%+ fewer tokens**). |
-| **2** | **The link doesn't back the claim** | Every `open()` returns an exact `backing_quote` + SHA-256 `proof_hash`; `POST /verify` checks claims against the slice and emits `DROP_CLAIM` when unsupported. |
-| **7** | **Charts and tables get lost** | Tables return structured JSON (`headers` + `rows`) + Typst tables; charts/figures and cropped visual PNGs survive intact. |
-| **3** | **Pages can give orders** *(bonus)* | HTML sanitizer quarantines hidden CSS (`display:none`, `opacity:0`, white-on-white), HTML comments, and zero-width Unicode with selector locations. |
-| **4** | **Locked pages look empty** *(bonus)* | Emits explicit `auth_wall` / `js_shell` warnings in `inspect()`. |
-| **5 & 6** | **Old pages win & spam** *(bonus)* | Transparent `trust_score`, `freshness` windows, `superseded_version`, and SEO penalties with a readable `why`. |
-| **8** | **Slow road & change tracking** *(bonus)* | Fast native Rust parser + SHA-256 `content_hash` change detection (`changed_since_last_inspect`). |
-| **9** | **Everyone gets the same results** *(bonus)* | Role-aware ranking (`student`, `developer`, `engineering`, `sales`, `security`, `researcher`). |
+
+| #         | Blocker                                      | How Shoelace Solves It                                                                                                                                          |
+| ----------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1**     | **The whole page comes back**                | `inspect()` returns only the outline (`sec-*`, `tbl-*`, `fig-*`, `page-*`); `open()` returns one slice (**70–95%+ fewer tokens**).                             |
+| **2**     | **The link doesn't back the claim**          | Every `open()` returns an exact `backing_quote` + SHA-256 `proof_hash`; `POST /verify` checks claims against the slice and emits `DROP_CLAIM` when unsupported. |
+| **7**     | **Charts and tables get lost**               | Tables return structured JSON (`headers` + `rows`) + Typst tables; charts/figures and cropped visual PNGs survive intact.                                       |
+| **3**     | **Pages can give orders** *(bonus)*          | HTML sanitizer quarantines hidden CSS (`display:none`, `opacity:0`, white-on-white), HTML comments, and zero-width Unicode with selector locations.             |
+| **4**     | **Locked pages look empty** *(bonus)*        | Emits explicit `auth_wall` / `js_shell` warnings in `inspect()`.                                                                                                |
+| **5 & 6** | **Old pages win & spam** *(bonus)*           | Transparent `trust_score`, `freshness` windows, `superseded_version`, and SEO penalties with a readable `why`.                                                  |
+| **8**     | **Slow road & change tracking** *(bonus)*    | Fast native Rust parser + SHA-256 `content_hash` change detection (`changed_since_last_inspect`).                                                               |
+| **9**     | **Everyone gets the same results** *(bonus)* | Role-aware ranking (`student`, `developer`, `engineering`, `sales`, `security`, `researcher`).                                                                  |
 
 ---
 
@@ -76,28 +77,35 @@ From [`brief.md`](./brief.md) and [`blockers.txt`](./blockers.txt):
 ## Quick Start (Windows)
 
 ### Prerequisites
+
 - **Rust** (`cargo`, tested on `1.99.0`)
 - **Typst** CLI (`winget install Typst.Typst`)
 
 ### Build & Test
+
 ```powershell
 cargo test
 cargo build --release
 ```
 
 ### Run `#startup-shoelace` (Server + Floating Desktop Overlay + Live PDF Window)
+
 ```powershell
 .\target\release\shoelace.exe startup `
   --title "MLF Topic 1 — Linear Algebra Study Guide" `
   --agenda "Matrix Properties,Eigenvalues,Hermitian Matrix,Positive Nullspace,SVD,Least Squares,PCA"
 ```
+
 Or run just the server & open `http://127.0.0.1:7458/live`:
+
 ```powershell
 .\target\release\shoelace.exe serve --open
 ```
 
 ### Run the Live Benchmark Verification Script
+
 In a second terminal while Shoelace is running:
+
 ```powershell
 .\scripts\benchmark.ps1
 ```
@@ -109,6 +117,7 @@ In a second terminal while Shoelace is running:
 Shoelace exposes the exact three Hack the Flame 2.0 benchmark endpoints (plus `/verify`):
 
 ### 1. `POST /find`
+
 ```json
 {
   "query": "Northwind uploads per minute",
@@ -118,27 +127,33 @@ Shoelace exposes the exact three Hack the Flame 2.0 benchmark endpoints (plus `/
   "include_web": false
 }
 ```
+
 Returns ranked hits with `url`, `title`, `date`, `trust_score`, `warnings`, and `why`.
 
 ### 2. `POST /inspect`
+
 ```json
 {
   "url": "https://docs.northwind.example/api/rate-limits",
   "query": "upload rate limits"
 }
 ```
+
 Returns **only** the slice outline (`slice_id`, `kind`, `heading`, `preview`, `tokens`, `relevance_score`, `proof_hash`) and `warnings` (`injection_detected`, `auth_wall`, `js_shell`, `stale`, `superseded_version`, `seo_pattern`)—never the full page body.
 
 ### 3. `POST /open`
+
 ```json
 {
   "url": "https://docs.northwind.example/api/rate-limits",
   "slice_id": "sec-3"
 }
 ```
+
 Returns **only** the requested slice, optional structured `table`, `backing_quote`, `proof_hash`, and `token_savings_pct`.
 
 ### 4. `POST /verify`
+
 ```json
 {
   "claim": "Northwind Cloud API allows 100 uploads a minute",
@@ -146,6 +161,7 @@ Returns **only** the requested slice, optional structured `table`, `backing_quot
   "slice_id": "sec-3"
 }
 ```
+
 Verifies whether the opened slice actually supports the claim, returning the exact `backing_sentence` or `DROP_CLAIM`.
 
 ---
