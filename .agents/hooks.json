@@ -1,0 +1,12 @@
+{
+  "shoelace-prompt-trigger": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../scripts/shoelace_hook.ps1",
+        "timeout": 15
+      }
+    ]
+  }
+}

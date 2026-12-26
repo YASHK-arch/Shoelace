@@ -61,6 +61,75 @@ pub struct TableData {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkAsset {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Svg,
+    Png,
+    Gif,
+    Video,
+    MdGraph,
+    Graphic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddedAsset {
+    pub kind: AssetKind,
+    pub caption: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_file: Option<String>,
+    /// Optional normalized [x0, y0, x1, y1] (0.0..1.0) sub-crop inside the clip PNG
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop_bbox: Option<[f32; 4]>,
+}
+
+/// Ordered, uniform document blocks preserving 95% exact wording & exact placement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentBlock {
+    Heading {
+        level: u8,
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+    Math {
+        latex: String,
+    },
+    Table {
+        #[serde(default)]
+        caption: String,
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Bullets {
+        items: Vec<String>,
+    },
+    Asset {
+        kind: AssetKind,
+        caption: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        local_file: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        crop_bbox: Option<[f32; 4]>,
+    },
+    Link {
+        label: String,
+        url: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Slice {
     pub slice_id: String,
     pub kind: SliceKind,
@@ -73,6 +142,10 @@ pub struct Slice {
     pub page: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    #[serde(default)]
+    pub links: Vec<LinkAsset>,
+    #[serde(default)]
+    pub assets: Vec<EmbeddedAsset>,
     pub proof_hash: String,
     pub tokens: usize,
 }
@@ -193,6 +266,10 @@ pub struct OpenResponse {
     pub page: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
+    #[serde(default)]
+    pub links: Vec<LinkAsset>,
+    #[serde(default)]
+    pub assets: Vec<EmbeddedAsset>,
     pub backing_quote: String,
     pub proof_hash: String,
     pub tokens_returned: usize,
@@ -256,8 +333,22 @@ pub struct ClipItem {
     pub latex_math: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<TableData>,
+    #[serde(default)]
+    pub blocks: Vec<ContentBlock>,
+    #[serde(default)]
+    pub links: Vec<LinkAsset>,
+    #[serde(default)]
+    pub assets: Vec<EmbeddedAsset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
+    #[serde(default)]
+    pub include_image: bool,
+    #[serde(default)]
+    pub needs_refinement: bool,
+    #[serde(default)]
+    pub ocr_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
     pub source_url: String,
@@ -280,12 +371,43 @@ pub struct AgendaSlot {
     pub bridge_intro: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentStyle {
+    #[default]
+    StudyNotes,
+    Arxiv,
+    Report,
+    CompactSheet,
+}
+
+impl DocumentStyle {
+    pub fn label(&self) -> &'static str {
+        match self {
+            DocumentStyle::StudyNotes => "Study Notes",
+            DocumentStyle::Arxiv => "arXiv Research Paper",
+            DocumentStyle::Report => "Technical Report",
+            DocumentStyle::CompactSheet => "Compact Formula Sheet",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShoelaceSession {
     pub id: String,
     pub title: String,
     pub goal: String,
+    #[serde(default)]
+    pub raw_prompt: String,
+    #[serde(default)]
+    pub style: DocumentStyle,
     pub trigger_command: String,
+    #[serde(default = "default_one")]
+    pub document_limit: usize,
+    #[serde(default = "default_one")]
+    pub pdf_limit: usize,
+    #[serde(default = "default_true")]
+    pub strict_grounded_only: bool,
     pub created_at: String,
     pub updated_at: String,
     pub agenda: Vec<AgendaSlot>,
@@ -298,6 +420,29 @@ pub struct ShoelaceSession {
     pub last_compile_ms: u128,
     pub last_compile_error: Option<String>,
     pub rendered_pages: Vec<String>,
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default)]
+    pub can_redo: bool,
+}
+
+fn default_one() -> usize {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StartFromPromptRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub source_dir: Option<String>,
+    #[serde(default)]
+    pub launch_overlay: bool,
+    #[serde(default)]
+    pub open_live_window: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,6 +450,10 @@ pub struct StartSessionRequest {
     pub title: String,
     #[serde(default = "default_goal")]
     pub goal: String,
+    #[serde(default)]
+    pub raw_prompt: String,
+    #[serde(default)]
+    pub style: DocumentStyle,
     pub agenda: Vec<String>,
     #[serde(default)]
     pub source_dir: Option<String>,
@@ -312,6 +461,11 @@ pub struct StartSessionRequest {
     pub launch_overlay: bool,
     #[serde(default)]
     pub open_live_window: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetStyleRequest {
+    pub style: DocumentStyle,
 }
 
 fn default_goal() -> String {
@@ -342,6 +496,34 @@ pub struct AddClipRequest {
     pub cropped_hint: bool,
     #[serde(default)]
     pub page_hint: Option<usize>,
+    #[serde(default)]
+    pub include_image: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RefineClipRequest {
+    #[serde(default)]
+    pub heading: Option<String>,
+    #[serde(default)]
+    pub locked_content: Option<String>,
+    #[serde(default)]
+    pub latex_math: Option<String>,
+    #[serde(default)]
+    pub table: Option<TableData>,
+    #[serde(default)]
+    pub blocks: Option<Vec<ContentBlock>>,
+    #[serde(default)]
+    pub links: Option<Vec<LinkAsset>>,
+    #[serde(default)]
+    pub assets: Option<Vec<EmbeddedAsset>>,
+    #[serde(default)]
+    pub include_image: Option<bool>,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub agenda_slot_index: Option<Option<usize>>,
+    #[serde(default)]
+    pub repair_note: Option<String>,
 }
 
 fn default_clip_mode() -> ClipMode {

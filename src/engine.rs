@@ -392,6 +392,8 @@ impl SearchEngine {
             table: slice.table.clone(),
             page: slice.page,
             image_url: slice.image_url.clone(),
+            links: slice.links.clone(),
+            assets: slice.assets.clone(),
             backing_quote: quote.unwrap_or_else(|| slice.preview.clone()),
             proof_hash: slice.proof_hash.clone(),
             tokens_returned: slice.tokens,

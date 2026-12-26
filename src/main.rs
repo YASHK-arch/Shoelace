@@ -2,9 +2,11 @@ mod engine;
 mod fixtures;
 mod organizer;
 mod overlay;
+mod prompt_parser;
 mod ranking;
 mod slicer;
 mod types;
+mod vision;
 
 use axum::{
     extract::{Path as AxumPath, State},
@@ -13,7 +15,7 @@ use axum::{
         sse::{Event, KeepAlive, Sse},
         Html, IntoResponse, Response,
     },
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use engine::SearchEngine;
@@ -22,8 +24,9 @@ use std::{convert::Infallible, path::PathBuf, sync::Arc};
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tower_http::cors::CorsLayer;
 use types::{
-    AddClipRequest, ErrorResponse, FindRequest, InspectRequest, MoveClipRequest, OpenRequest,
-    StartSessionRequest, VerifyClaimRequest,
+    AddClipRequest, DocumentStyle, ErrorResponse, FindRequest, InspectRequest, MoveClipRequest,
+    OpenRequest, RefineClipRequest, SetStyleRequest, StartFromPromptRequest, StartSessionRequest,
+    VerifyClaimRequest,
 };
 
 const LIVE_UI_HTML: &str = include_str!("live_ui.html");
@@ -51,6 +54,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
             "POST /verify",
             "GET /live",
             "POST /api/session/start",
+            "POST /api/session/from-prompt",
             "POST /api/clips",
             "POST /api/clips/move"
         ]
@@ -130,6 +134,54 @@ async fn api_start_session(
     Json(sess)
 }
 
+async fn api_start_from_prompt(
+    State(state): State<AppState>,
+    Json(req): Json<StartFromPromptRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let parsed = prompt_parser::parse_shoelace_prompt(&req.prompt).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse { error: e }),
+        )
+    })?;
+
+    let sess = state
+        .organizer
+        .start_session(
+            StartSessionRequest {
+                title: parsed.title.clone(),
+                goal: parsed.goal.clone(),
+                raw_prompt: parsed.raw_prompt.clone(),
+                style: parsed.style,
+                agenda: parsed.agenda.clone(),
+                source_dir: req.source_dir,
+                launch_overlay: false,
+                open_live_window: false,
+            },
+            &state.engine,
+        )
+        .await;
+
+    if req.launch_overlay {
+        spawn_overlay_process(&state.server_url);
+    }
+    if req.open_live_window {
+        open_browser_url(&format!("{}/live", state.server_url));
+    }
+
+    Ok(Json(serde_json::json!({
+        "parsed": parsed,
+        "session": sess
+    })))
+}
+
+async fn api_set_style(
+    State(state): State<AppState>,
+    Json(req): Json<SetStyleRequest>,
+) -> impl IntoResponse {
+    Json(state.organizer.set_style(req.style).await)
+}
+
 async fn api_add_clip(
     State(state): State<AppState>,
     Json(req): Json<AddClipRequest>,
@@ -153,8 +205,59 @@ async fn api_move_clip(
         .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e })))
 }
 
+async fn api_pending_clips(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.organizer.pending_clips().await)
+}
+
+async fn api_refine_clip(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<RefineClipRequest>,
+) -> Result<Json<types::ShoelaceSession>, (StatusCode, Json<ErrorResponse>)> {
+    state
+        .organizer
+        .refine_clip(&id, req)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(ErrorResponse { error: e })))
+}
+
+async fn api_delete_clip(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<types::ShoelaceSession>, (StatusCode, Json<ErrorResponse>)> {
+    state
+        .organizer
+        .delete_clip(&id)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::NOT_FOUND, Json(ErrorResponse { error: e })))
+}
+
 async fn api_compile(State(state): State<AppState>) -> impl IntoResponse {
     Json(state.organizer.compile_now().await)
+}
+
+async fn api_undo(
+    State(state): State<AppState>,
+) -> Result<Json<types::ShoelaceSession>, (StatusCode, Json<ErrorResponse>)> {
+    state
+        .organizer
+        .undo()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e })))
+}
+
+async fn api_redo(
+    State(state): State<AppState>,
+) -> Result<Json<types::ShoelaceSession>, (StatusCode, Json<ErrorResponse>)> {
+    state
+        .organizer
+        .redo()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e })))
 }
 
 async fn api_launch_overlay(State(state): State<AppState>) -> impl IntoResponse {
@@ -254,13 +357,23 @@ fn build_router(state: AppState) -> Router {
         .route("/api/sources", get(api_sources))
         .route("/api/session", get(api_get_session))
         .route("/api/session/start", post(api_start_session))
+        .route("/api/session/from-prompt", post(api_start_from_prompt))
+        .route("/api/session/style", put(api_set_style))
         .route("/api/clips", post(api_add_clip))
+        .route("/api/clips/pending", get(api_pending_clips))
         .route("/api/clips/move", post(api_move_clip))
+        .route(
+            "/api/clips/{id}",
+            get(serve_clip_file)
+                .put(api_refine_clip)
+                .delete(api_delete_clip),
+        )
+        .route("/api/undo", post(api_undo))
+        .route("/api/redo", post(api_redo))
         .route("/api/compile", post(api_compile))
         .route("/api/overlay/launch", post(api_launch_overlay))
         .route("/api/events", get(api_events))
         .route("/api/output/{file}", get(serve_output_file))
-        .route("/api/clips/{file}", get(serve_clip_file))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -289,10 +402,21 @@ async fn main() {
     let mut extra_dirs: Vec<PathBuf> = vec![PathBuf::from("testcases/college_content")];
     let mut launch_overlay_flag = false;
     let mut open_live_flag = false;
+    let mut no_overlay_flag = false;
+    let mut no_open_flag = false;
     let mut startup_title: Option<String> = None;
+    let mut startup_goal: Option<String> = None;
+    let mut startup_style: DocumentStyle = DocumentStyle::StudyNotes;
+    let mut startup_raw_prompt: String = String::new();
     let mut startup_agenda: Vec<String> = Vec::new();
+    let mut raw_prompt_arg: Option<String> = None;
+    let mut prompt_file_arg: Option<PathBuf> = None;
 
-    let mut i = if cmd == "serve" || cmd == "startup" { 2 } else { 1 };
+    let mut i = if matches!(cmd, "serve" | "startup" | "prompt") {
+        2
+    } else {
+        1
+    };
     while i < args.len() {
         match args[i].as_str() {
             "--port" if i + 1 < args.len() => {
@@ -317,12 +441,28 @@ async fn main() {
                     .collect();
                 i += 2;
             }
+            "--prompt" if i + 1 < args.len() => {
+                raw_prompt_arg = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--prompt-file" if i + 1 < args.len() => {
+                prompt_file_arg = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--overlay" => {
                 launch_overlay_flag = true;
                 i += 1;
             }
+            "--no-overlay" => {
+                no_overlay_flag = true;
+                i += 1;
+            }
             "--open" => {
                 open_live_flag = true;
+                i += 1;
+            }
+            "--no-open" => {
+                no_open_flag = true;
                 i += 1;
             }
             _ => {
@@ -331,15 +471,75 @@ async fn main() {
         }
     }
 
-    if cmd == "startup" {
-        launch_overlay_flag = true;
-        open_live_flag = true;
+    if cmd == "startup" || cmd == "prompt" {
+        launch_overlay_flag = !no_overlay_flag;
+        open_live_flag = !no_open_flag;
+    }
+
+    let server_url = format!("http://127.0.0.1:{port}");
+
+    if cmd == "prompt" {
+        let prompt_text = if let Some(p) = raw_prompt_arg {
+            p
+        } else if let Some(path) = prompt_file_arg {
+            std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                eprintln!("Shoelace: could not read prompt file {}: {e}", path.display());
+                std::process::exit(1);
+            })
+        } else {
+            eprintln!("Usage: shoelace prompt --prompt \"... #startup-shoelace ...\" | --prompt-file <path>");
+            std::process::exit(1);
+        };
+
+        let parsed = match prompt_parser::parse_shoelace_prompt(&prompt_text) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Shoelace trigger rejected: {e}");
+                std::process::exit(2);
+            }
+        };
+
+        println!("============================================================");
+        println!("  SHOELACE TRIGGERED  (#startup-shoelace · 1 DOC / 1 PDF)");
+        println!("============================================================");
+        println!("  Title : {}", parsed.title);
+        println!("  Style : {}", parsed.style.label());
+        println!("  Goal  : {}", parsed.goal);
+        println!("  Limit : {} document · {} PDF · zero hallucination", parsed.document_limit, parsed.pdf_limit);
+        println!("  Agenda ({} items):", parsed.agenda.len());
+        for (idx, item) in parsed.agenda.iter().enumerate() {
+            println!("    {}. {}", idx + 1, item);
+        }
+        println!("============================================================");
+
+        // If an existing Shoelace server is already running on this port, push session live and exit cleanly
+        let client = reqwest::Client::new();
+        if let Ok(resp) = client
+            .post(format!("{server_url}/api/session/from-prompt"))
+            .json(&serde_json::json!({
+                "prompt": parsed.raw_prompt,
+                "launch_overlay": launch_overlay_flag,
+                "open_live_window": open_live_flag,
+            }))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                println!("Updated running Shoelace server at {server_url}/live");
+                return;
+            }
+        }
+
+        startup_title = Some(parsed.title);
+        startup_goal = Some(parsed.goal);
+        startup_style = parsed.style;
+        startup_raw_prompt = parsed.raw_prompt;
+        startup_agenda = parsed.agenda;
     }
 
     let work_dir = PathBuf::from(".shoelace");
     let engine = Arc::new(SearchEngine::new(&extra_dirs));
     let organizer = Arc::new(Organizer::new(work_dir));
-    let server_url = format!("http://127.0.0.1:{port}");
 
     if let Some(title) = startup_title {
         let agenda = if startup_agenda.is_empty() {
@@ -359,7 +559,11 @@ async fn main() {
             .start_session(
                 StartSessionRequest {
                     title,
-                    goal: "Concise, source-verified living document in strict agenda order.".into(),
+                    goal: startup_goal.unwrap_or_else(|| {
+                        "Single source-grounded document strictly following the user prompt and agenda (1 document, 1 PDF, no hallucination).".into()
+                    }),
+                    raw_prompt: startup_raw_prompt,
+                    style: startup_style,
                     agenda,
                     source_dir: None,
                     launch_overlay: false,
@@ -581,6 +785,8 @@ mod tests {
                 StartSessionRequest {
                     title: "MLF Exam Prep".to_string(),
                     goal: "Short verified study guide".to_string(),
+                    raw_prompt: "MLF Exam Prep #startup-shoelace".to_string(),
+                    style: DocumentStyle::StudyNotes,
                     agenda: vec![
                         "Matrix Properties".into(),
                         "Eigenvalues".into(),
@@ -611,6 +817,7 @@ mod tests {
                     agenda_slot: None,
                     cropped_hint: true,
                     page_hint: None,
+                    include_image: None,
                 },
                 &engine,
             )
@@ -633,6 +840,7 @@ mod tests {
                     agenda_slot: None,
                     cropped_hint: true,
                     page_hint: None,
+                    include_image: None,
                 },
                 &engine,
             )
@@ -655,6 +863,7 @@ mod tests {
                     agenda_slot: None,
                     cropped_hint: true,
                     page_hint: None,
+                    include_image: None,
                 },
                 &engine,
             )
@@ -672,6 +881,70 @@ mod tests {
             final_sess.pdf_ready,
             "Typst should compile PDF cleanly: {:?}",
             final_sess.last_compile_error
+        );
+        assert!(final_sess.can_undo);
+        assert!(!final_sess.can_redo);
+
+        // Verify Undo removes Hermitian cleanly and Redo restores it
+        let undone = organizer.undo().await.expect("undo should succeed");
+        assert!(undone.agenda[2].clips.is_empty());
+        assert!(undone.can_redo);
+        assert!(undone.pdf_ready);
+
+        let redone = organizer.redo().await.expect("redo should succeed");
+        assert_eq!(redone.agenda[2].clips.len(), 1);
+        assert!(!redone.can_redo);
+        assert!(redone.pdf_ready);
+
+        // Regression test: clipping "1. Vectors" must NOT be misfiled under SVD!
+        let (vec_clip, after_vec) = organizer
+            .add_clip(
+                AddClipRequest {
+                    mode: ClipMode::Lasso,
+                    window_title: "*1.pdf and 4 more pages - Personal - Microsoft Edge".into(),
+                    source_url: None,
+                    raw_text: Some(
+                        "1. Vectors\n1.1 What is a vector?\nA vector is simply a collection of numbers representing a point, direction, or quantity.".into(),
+                    ),
+                    latex_math: None,
+                    heading: None,
+                    image_base64: None,
+                    image_url: None,
+                    agenda_slot: None,
+                    cropped_hint: false,
+                    page_hint: None,
+                    include_image: None,
+                },
+                &engine,
+            )
+            .await;
+        assert_ne!(
+            vec_clip.agenda_slot_index,
+            Some(3),
+            "1. Vectors must NEVER be misfiled under SVD!"
+        );
+        assert!(!vec_clip.include_image, "Text selection must not dump raw screenshot");
+        let pos_foundations = after_vec
+            .typst_source
+            .find("= Foundations & Prerequisite Notes")
+            .unwrap();
+        let pos_matrix2 = after_vec
+            .typst_source
+            .find("= 1. Matrix Properties")
+            .unwrap();
+        assert!(
+            pos_foundations < pos_matrix2,
+            "Foundations (1. Vectors) must appear before Matrix Properties"
+        );
+
+        // Switching layout style live to arXiv must compile cleanly in 2-column serif without losing clips
+        let arxiv_sess = organizer.set_style(DocumentStyle::Arxiv).await;
+        assert_eq!(arxiv_sess.style, DocumentStyle::Arxiv);
+        assert!(arxiv_sess.typst_source.contains("#columns(2, gutter: 6mm)"));
+        assert!(
+            arxiv_sess.pdf_ready,
+            "arXiv Typst layout should compile cleanly: {:?}",
+            arxiv_sess.last_compile_error
         );
 
         let _ = std::fs::remove_dir_all(&tmp);

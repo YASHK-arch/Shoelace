@@ -1,4 +1,4 @@
-use crate::types::{Slice, SliceKind, SourceKind, TableData, Warning};
+use crate::types::{AssetKind, EmbeddedAsset, LinkAsset, Slice, SliceKind, SourceKind, TableData, Warning};
 use scraper::{ElementRef, Html, Selector};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -337,6 +337,131 @@ fn visible_text(el: ElementRef<'_>) -> String {
     collapse_ws(&clean)
 }
 
+fn infer_asset_kind_from_url(url: &str) -> AssetKind {
+    let l = url.to_ascii_lowercase();
+    if l.contains("youtube.com") || l.contains("youtu.be") || l.contains("vimeo.com") || l.ends_with(".mp4") || l.ends_with(".webm") {
+        AssetKind::Video
+    } else if l.ends_with(".svg") || l.contains(".svg?") {
+        AssetKind::Svg
+    } else if l.ends_with(".gif") || l.contains(".gif?") {
+        AssetKind::Gif
+    } else if l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg") || l.ends_with(".webp") {
+        AssetKind::Png
+    } else {
+        AssetKind::Graphic
+    }
+}
+
+fn extract_visible_links_and_assets(el: ElementRef<'_>, links: &mut Vec<LinkAsset>, assets: &mut Vec<EmbeddedAsset>) {
+    if let Ok(a_sel) = Selector::parse("a[href]") {
+        for a in el.select(&a_sel) {
+            if is_element_hidden(a) {
+                continue;
+            }
+            if let Some(href) = a.value().attr("href") {
+                let h = href.trim();
+                if h.starts_with("http://") || h.starts_with("https://") {
+                    let label = visible_text(a);
+                    let clean_label = if label.is_empty() { h.to_string() } else { label };
+                    if !links.iter().any(|l| l.url == h) {
+                        links.push(LinkAsset {
+                            label: clean_label.clone(),
+                            url: h.to_string(),
+                        });
+                    }
+                    if infer_asset_kind_from_url(h) == AssetKind::Video
+                        && !assets.iter().any(|x| x.url.as_deref() == Some(h))
+                    {
+                        assets.push(EmbeddedAsset {
+                            kind: AssetKind::Video,
+                            caption: clean_label,
+                            url: Some(h.to_string()),
+                            local_file: None,
+                            crop_bbox: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(img_sel) = Selector::parse("img[src]") {
+        for img in el.select(&img_sel) {
+            if is_element_hidden(img) {
+                continue;
+            }
+            if let Some(src) = img.value().attr("src") {
+                let s = src.trim();
+                if !s.is_empty() && !assets.iter().any(|x| x.url.as_deref() == Some(s)) {
+                    let alt = img
+                        .value()
+                        .attr("alt")
+                        .map(collapse_ws)
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "Embedded image".to_string());
+                    assets.push(EmbeddedAsset {
+                        kind: infer_asset_kind_from_url(s),
+                        caption: alt,
+                        url: Some(s.to_string()),
+                        local_file: None,
+                        crop_bbox: None,
+                    });
+                }
+            }
+        }
+    }
+    if let Ok(svg_sel) = Selector::parse("svg") {
+        for svg in el.select(&svg_sel) {
+            if is_element_hidden(svg) {
+                continue;
+            }
+            let caption = svg
+                .value()
+                .attr("aria-label")
+                .map(collapse_ws)
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Inline SVG graphic".to_string());
+            assets.push(EmbeddedAsset {
+                kind: AssetKind::Svg,
+                caption,
+                url: None,
+                local_file: None,
+                crop_bbox: None,
+            });
+        }
+    }
+    if let Ok(vid_sel) = Selector::parse("video[src], iframe[src]") {
+        for v in el.select(&vid_sel) {
+            if is_element_hidden(v) {
+                continue;
+            }
+            if let Some(src) = v.value().attr("src") {
+                let s = src.trim();
+                if v.value().name() == "video" || infer_asset_kind_from_url(s) == AssetKind::Video {
+                    let cap = v
+                        .value()
+                        .attr("title")
+                        .map(collapse_ws)
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "Embedded video".to_string());
+                    assets.push(EmbeddedAsset {
+                        kind: AssetKind::Video,
+                        caption: cap.clone(),
+                        url: Some(s.to_string()),
+                        local_file: None,
+                        crop_bbox: None,
+                    });
+                    if s.starts_with("http") && !links.iter().any(|l| l.url == s) {
+                        links.push(LinkAsset {
+                            label: cap,
+                            url: s.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> ParsedPage {
     let doc = Html::parse_document(html);
     let injection_warnings = scan_html_injections(&doc, html);
@@ -414,14 +539,20 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
     if let Some(root) = container {
         let mut current_heading: Option<String> = None;
         let mut current_lines: Vec<String> = Vec::new();
+        let mut current_links: Vec<LinkAsset> = Vec::new();
+        let mut current_assets: Vec<EmbeddedAsset> = Vec::new();
 
         let flush_section = |heading: &mut Option<String>,
                              lines: &mut Vec<String>,
+                             links: &mut Vec<LinkAsset>,
+                             assets: &mut Vec<EmbeddedAsset>,
                              out: &mut Vec<Slice>,
                              idx: &mut usize| {
             if let Some(h) = heading.take() {
                 let body = lines.join("\n\n").trim().to_string();
                 lines.clear();
+                let sec_links = std::mem::take(links);
+                let sec_assets = std::mem::take(assets);
                 if !body.is_empty() || !h.is_empty() {
                     *idx += 1;
                     let content = if body.is_empty() {
@@ -439,7 +570,9 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                         content,
                         table: None,
                         page: None,
-                        image_url: None,
+                        image_url: sec_assets.first().and_then(|a| a.url.clone()),
+                        links: sec_links,
+                        assets: sec_assets,
                         proof_hash,
                         tokens,
                     });
@@ -460,6 +593,8 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     flush_section(
                         &mut current_heading,
                         &mut current_lines,
+                        &mut current_links,
+                        &mut current_assets,
                         &mut slices,
                         &mut sec_idx,
                     );
@@ -469,6 +604,7 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     }
                 }
                 "p" | "blockquote" | "div" => {
+                    extract_visible_links_and_assets(el, &mut current_links, &mut current_assets);
                     let text = visible_text(el);
                     if !text.is_empty() {
                         if current_heading.is_none() {
@@ -478,6 +614,7 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     }
                 }
                 "ul" | "ol" => {
+                    extract_visible_links_and_assets(el, &mut current_links, &mut current_assets);
                     let li_sel = Selector::parse("li").unwrap();
                     let items: Vec<String> = el
                         .select(&li_sel)
@@ -493,10 +630,20 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     }
                 }
                 "pre" => {
+                    let cls = el.value().attr("class").unwrap_or("").to_ascii_lowercase();
                     let code = el.text().collect::<String>().trim().to_string();
                     if !code.is_empty() {
                         if current_heading.is_none() {
                             current_heading = Some(title.clone());
+                        }
+                        if cls.contains("mermaid") || code.starts_with("graph ") || code.starts_with("flowchart ") {
+                            current_assets.push(EmbeddedAsset {
+                                kind: AssetKind::MdGraph,
+                                caption: "Mermaid / Markdown graph".to_string(),
+                                url: None,
+                                local_file: None,
+                                crop_bbox: None,
+                            });
                         }
                         current_lines.push(format!("```\n{code}\n```"));
                     }
@@ -505,10 +652,15 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     flush_section(
                         &mut current_heading,
                         &mut current_lines,
+                        &mut current_links,
+                        &mut current_assets,
                         &mut slices,
                         &mut sec_idx,
                     );
                     tbl_idx += 1;
+                    let mut t_links = Vec::new();
+                    let mut t_assets = Vec::new();
+                    extract_visible_links_and_assets(el, &mut t_links, &mut t_assets);
                     let caption = Selector::parse("caption")
                         .ok()
                         .and_then(|s| el.select(&s).next())
@@ -531,6 +683,8 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                         table: Some(data),
                         page: None,
                         image_url: None,
+                        links: t_links,
+                        assets: t_assets,
                         proof_hash,
                         tokens,
                     });
@@ -539,10 +693,15 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                     flush_section(
                         &mut current_heading,
                         &mut current_lines,
+                        &mut current_links,
+                        &mut current_assets,
                         &mut slices,
                         &mut sec_idx,
                     );
                     fig_idx += 1;
+                    let mut f_links = Vec::new();
+                    let mut f_assets = Vec::new();
+                    extract_visible_links_and_assets(el, &mut f_links, &mut f_assets);
                     let caption = Selector::parse("figcaption")
                         .ok()
                         .and_then(|s| el.select(&s).next())
@@ -586,6 +745,8 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
                         table: None,
                         page: None,
                         image_url,
+                        links: f_links,
+                        assets: f_assets,
                         proof_hash,
                         tokens,
                     });
@@ -596,6 +757,8 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
         flush_section(
             &mut current_heading,
             &mut current_lines,
+            &mut current_links,
+            &mut current_assets,
             &mut slices,
             &mut sec_idx,
         );
@@ -615,6 +778,8 @@ pub fn parse_html_page(url: &str, html: &str, source_kind: SourceKind) -> Parsed
             table: None,
             page: None,
             image_url: None,
+            links: Vec::new(),
+            assets: Vec::new(),
             proof_hash,
             tokens,
         });
@@ -649,16 +814,105 @@ fn looks_like_pdf_heading(line: &str) -> bool {
     if t.len() < 4 || t.len() > 95 {
         return false;
     }
-    // Numbered heading: "1. Matrix Properties", "10.1 Positive Semidefinite (PSD)", "Topic 1:"
-    let starts_numbered = t
-        .chars()
-        .next()
-        .map(|c| c.is_ascii_digit())
-        .unwrap_or(false)
-        && (t.contains(". ") || t.contains(") "));
+    // Numbered heading: "1. Vectors", "1.1 What is a vector?", "10.1 Positive Semidefinite (PSD)"
+    let bytes = t.as_bytes();
+    let starts_numbered = bytes.first().map(|b| b.is_ascii_digit()).unwrap_or(false)
+        && (t.contains(". ") || {
+            // Pattern like "1.1 What is a vector?"
+            let first_word = t.split_whitespace().next().unwrap_or("");
+            first_word.contains('.')
+                && first_word
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == '.')
+                && t.contains(' ')
+        });
     let starts_topic = t.starts_with("Topic ") || t.starts_with("TOPIC ") || t.starts_with("MLF ");
     let ends_punct = t.ends_with('.') || t.ends_with(',') || t.ends_with(';');
     (starts_numbered || starts_topic) && !ends_punct
+}
+
+fn is_pdf_math_garbage_line(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() {
+        return true;
+    }
+    // Lines that are only stray bracketed tuples/single letters left behind by vector-glyph PDFs
+    // e.g. "[3 4](3, 4)(3, 4)" or "v" or "A"
+    let alpha_words: usize = t
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2)
+        .count();
+    if alpha_words == 0 && t.len() <= 24 && (t.contains('(') || t.contains('[') || t.len() <= 3) {
+        return true;
+    }
+    false
+}
+
+fn extract_pdf_page_links(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> (Vec<LinkAsset>, Vec<EmbeddedAsset>) {
+    let mut links = Vec::new();
+    let mut assets = Vec::new();
+    let Ok(page_dict) = doc.get_dictionary(page_id) else {
+        return (links, assets);
+    };
+    let Ok(annots_obj) = page_dict.get(b"Annots") else {
+        return (links, assets);
+    };
+    let annots_arr = match annots_obj {
+        lopdf::Object::Array(a) => a.clone(),
+        lopdf::Object::Reference(r) => match doc.get_object(*r) {
+            Ok(lopdf::Object::Array(a)) => a.clone(),
+            _ => return (links, assets),
+        },
+        _ => return (links, assets),
+    };
+    for annot in annots_arr {
+        let dict = match annot {
+            lopdf::Object::Dictionary(d) => d,
+            lopdf::Object::Reference(r) => match doc.get_dictionary(r) {
+                Ok(d) => d.clone(),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        let Ok(action_obj) = dict.get(b"A") else {
+            continue;
+        };
+        let action_dict = match action_obj {
+            lopdf::Object::Dictionary(d) => d.clone(),
+            lopdf::Object::Reference(r) => match doc.get_dictionary(*r) {
+                Ok(d) => d.clone(),
+                Err(_) => continue,
+            },
+            _ => continue,
+        };
+        if let Ok(lopdf::Object::String(uri_bytes, _)) = action_dict.get(b"URI") {
+            let url = String::from_utf8_lossy(uri_bytes).trim().to_string();
+            if (url.starts_with("http://") || url.starts_with("https://"))
+                && !links.iter().any(|l: &LinkAsset| l.url == url)
+            {
+                let kind = infer_asset_kind_from_url(&url);
+                let label = if kind == AssetKind::Video {
+                    format!("Video: {url}")
+                } else {
+                    url.clone()
+                };
+                links.push(LinkAsset {
+                    label: label.clone(),
+                    url: url.clone(),
+                });
+                if kind == AssetKind::Video {
+                    assets.push(EmbeddedAsset {
+                        kind: AssetKind::Video,
+                        caption: label,
+                        url: Some(url),
+                        local_file: None,
+                        crop_bbox: None,
+                    });
+                }
+            }
+        }
+    }
+    (links, assets)
 }
 
 pub fn parse_pdf_file(path: &Path) -> Result<ParsedPage, String> {
@@ -687,11 +941,13 @@ pub fn parse_pdf_file(path: &Path) -> Result<ParsedPage, String> {
     let mut doc_title: Option<String> = None;
 
     for pnum in &page_nums {
+        let page_id = pages_map[pnum];
+        let (page_links, page_assets) = extract_pdf_page_links(&doc, page_id);
         let raw_page = doc.extract_text(&[*pnum]).unwrap_or_default();
         let lines: Vec<String> = raw_page
             .lines()
             .map(collapse_ws)
-            .filter(|l| !l.is_empty())
+            .filter(|l| !l.is_empty() && !is_pdf_math_garbage_line(l))
             .collect();
         if lines.is_empty() {
             continue;
@@ -709,44 +965,66 @@ pub fn parse_pdf_file(path: &Path) -> Result<ParsedPage, String> {
             doc_title = Some(truncate_preview(&candidate, 96));
         }
 
-        // Split page into heading-based slices if clear headings exist, else a page slice
-        let heading = lines
-            .iter()
-            .find(|l| looks_like_pdf_heading(l))
-            .cloned()
-            .unwrap_or_else(|| format!("Page {pnum}: {}", truncate_preview(&lines[0], 60)));
+        // Split each PDF page into granular heading-scoped sections so opening "1. Vectors"
+        // NEVER pulls in the unrelated Page 1 syllabus/intro!
+        let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+        let mut cur_heading = format!("Page {pnum}");
+        let mut cur_body: Vec<String> = Vec::new();
 
-        let content = format!("## {heading} (Page {pnum})\n\n{page_text}");
-        let tokens = estimate_tokens(&content);
-        let proof_hash = sha256_short(&content);
-        let is_table_like = lines.iter().any(|l| {
-            let low = l.to_ascii_lowercase();
-            low.contains("concept formula")
-                || low.contains("quick exam revision")
-                || low.contains("comparison")
-                || l.contains('|')
-        });
+        for line in &lines {
+            if looks_like_pdf_heading(line) {
+                if !cur_body.is_empty() {
+                    sections.push((cur_heading.clone(), std::mem::take(&mut cur_body)));
+                }
+                cur_heading = line.clone();
+            } else {
+                cur_body.push(line.clone());
+            }
+        }
+        if !cur_body.is_empty() || sections.is_empty() {
+            sections.push((cur_heading, cur_body));
+        }
 
-        slices.push(Slice {
-            slice_id: if is_table_like {
-                format!("tbl-p{pnum}")
+        for (sec_i, (heading, body_lines)) in sections.into_iter().enumerate() {
+            let body_text = body_lines.join("\n");
+            let content = if body_text.is_empty() {
+                format!("## {heading}")
             } else {
-                format!("page-{pnum}")
-            },
-            kind: if is_table_like {
-                SliceKind::Table
+                format!("## {heading}\n\n{body_text}")
+            };
+            let tokens = estimate_tokens(&content);
+            let proof_hash = sha256_short(&content);
+            let is_table_like = heading.to_ascii_lowercase().contains("revision sheet")
+                || body_lines.iter().any(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.contains("concept formula") || l.contains('|')
+                });
+
+            let slice_id = if is_table_like {
+                format!("tbl-p{pnum}-{}", sec_i + 1)
             } else {
-                SliceKind::PdfPage
-            },
-            heading,
-            preview: truncate_preview(&page_text, 150),
-            content,
-            table: None,
-            page: Some(*pnum as usize),
-            image_url: None,
-            proof_hash,
-            tokens,
-        });
+                format!("p{pnum}-sec-{}", sec_i + 1)
+            };
+
+            slices.push(Slice {
+                slice_id,
+                kind: if is_table_like {
+                    SliceKind::Table
+                } else {
+                    SliceKind::Section
+                },
+                heading,
+                preview: truncate_preview(&body_text, 150),
+                content,
+                table: None,
+                page: Some(*pnum as usize),
+                image_url: None,
+                links: page_links.clone(),
+                assets: page_assets.clone(),
+                proof_hash,
+                tokens,
+            });
+        }
     }
 
     let full_text = all_text_parts.join("\n\n");

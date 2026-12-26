@@ -88,12 +88,43 @@ cargo test
 cargo build --release
 ```
 
-### Run `#startup-shoelace` (Server + Floating Desktop Overlay + Live PDF Window)
+### Prompt-Driven Trigger (`#startup-shoelace`, Case-Insensitive)
+
+Send any natural prompt containing `#startup-shoelace` (any case) in Antigravity—for example:
+
+```text
+MLF Complete Preparation — Topic 1:
+Linear Algebra, agenda - exam notes for Matrix properties
+Eigenvalues and eigenvectors
+Hermitian and unitary matrices
+Positive semidefinite matrices
+Rank and nullspaces
+Singular Value Decomposition (SVD)
+Least Squares
+PCA, #startup-shoelace for this document
+```
+
+What happens automatically via [`.agents/hooks.json`](./.agents/hooks.json) + [`scripts/shoelace_hook.ps1`](./scripts/shoelace_hook.ps1):
+1. **Trigger detected (`#startup-shoelace`, case-insensitive)** — prompts without the trigger are ignored.
+2. **PowerShell pop-up opens automatically** ([`scripts/launch_shoelace.ps1`](./scripts/launch_shoelace.ps1)) and executes `shoelace.exe prompt`.
+3. **Zero-hallucination deterministic parser** (`src/prompt_parser.rs`) extracts the exact **Title**, **Goal**, and ordered **Agenda** straight from your prompt without inventing items.
+4. **Strict 1-Document / 1-PDF Lock** — clears prior session outputs so each `#startup-shoelace` prompt produces **strictly 1 document and 1 compiled PDF** (`.shoelace/output/study_guide.pdf`).
+5. **Boots the Top-Right Desktop Overlay + Live Typst PDF Window** automatically.
+
+You can also invoke it directly from PowerShell:
 
 ```powershell
-.\target\release\shoelace.exe startup `
-  --title "MLF Topic 1 — Linear Algebra Study Guide" `
-  --agenda "Matrix Properties,Eigenvalues,Hermitian Matrix,Positive Nullspace,SVD,Least Squares,PCA"
+.\scripts\launch_shoelace.ps1 -Prompt @"
+MLF Complete Preparation — Topic 1:
+Linear Algebra, agenda - exam notes for Matrix properties
+Eigenvalues and eigenvectors
+Hermitian and unitary matrices
+Positive semidefinite matrices
+Rank and nullspaces
+Singular Value Decomposition (SVD)
+Least Squares
+PCA, #startup-shoelace for this document
+"@
 ```
 
 Or run just the server & open `http://127.0.0.1:7458/live`:
@@ -168,15 +199,17 @@ Verifies whether the opened slice actually supports the claim, returning the exa
 
 ## Project Layout
 
-- `src/main.rs` — CLI (`serve`, `overlay`, `startup`), `axum` HTTP/SSE server, and integration tests.
+- `src/main.rs` — CLI (`serve`, `overlay`, `startup`, `prompt`), `axum` HTTP/SSE server, and integration tests.
+- `src/prompt_parser.rs` — Case-insensitive `#startup-shoelace` trigger detector and zero-hallucination Title / Goal / Agenda extractor.
 - `src/engine.rs` — Unified search engine indexing local PDFs, benchmark fixtures, and live web URLs (`reqwest`) with change hashing.
 - `src/slicer.rs` — HTML (`scraper`) + PDF (`lopdf`) parser, prompt-injection X-ray scanner, table/chart slicer, and SHA-256 proof hashing.
 - `src/ranking.rs` — Role-aware, freshness-aware, version-aware trust scoring and `why` generator.
-- `src/organizer.rs` — Agenda-locked auto-reordering organizer, crop auto-repair via `find/inspect/open`, LaTeX-to-Typst math converter, and live Typst PDF/SVG compiler.
+- `src/organizer.rs` — Strict 1-document / 1-PDF agenda-locked auto-reordering organizer, crop auto-repair via `find/inspect/open`, LaTeX-to-Typst math converter, and live Typst PDF/SVG compiler.
 - `src/overlay.rs` — Native Windows Win32 always-on-top corner overlay with global hotkeys (`Ctrl+Shift+L` Lasso, `Ctrl+Shift+B` Box, clipboard Text).
-- `src/live_ui.html` — Embedded dark-mode Live Typst Preview + Agenda + Search Benchmark UI.
-- `skills/shoelace/SKILL.md` — Antigravity skill wiring `#startup-shoelace`.
-- `scripts/benchmark.ps1` — Automated end-to-end benchmark check.
+- `src/live_ui.html` — Embedded dark-mode Live Typst Preview + `#startup-shoelace` Prompt Box + Agenda + Search Benchmark UI.
+- `.agents/hooks.json` & `scripts/shoelace_hook.ps1` — Antigravity `PreInvocation` hook that detects `#startup-shoelace` and opens the PowerShell launcher pop-up automatically.
+- `.agents/skills/shoelace/SKILL.md` — Antigravity workspace skill for `#startup-shoelace`.
+- `scripts/launch_shoelace.ps1` & `scripts/benchmark.ps1` — PowerShell pop-up launcher and automated end-to-end benchmark check.
 
 ---
 
